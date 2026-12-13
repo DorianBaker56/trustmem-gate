@@ -1,0 +1,26 @@
+# The tests the public tree registers, one name per line: the private list (tests/expected_tests.txt) without the
+# tests that read harness/, which the public tree leaves out. tests/test_public_tree.py checks that a tree without
+# harness/ registers exactly these. A build given a shared mount (TRUSTMEM_BIND_PROBE and TRUSTMEM_BIND_PROBE_TYPE)
+# also registers shared_folder_guard_real_mount.
+selftest_kept_october_checks
+embedder_loads_real_model
+embedder_refuses_without_model
+embedder_refuses_wrong_model_dir
+embedder_refuses_corrupt_model
+no_hash_stub_in_binary
+selftest_refuses_zero_checks
+embedder_refuses_unpinned_model
+trust_rules_legacy_era
+trust_rules_modern_era
+trust_rules_controls_fail_on_stage1
+mcp_protocol
+owner_channel_and_store
+durability_kill_on_acknowledgement
+daily_wording
+receipts
+receipts_durability
+shim_not_in_shipped_binary
+policy_check
+shipped_binary_check_qnx
+make_image_variant
+harden_anchors

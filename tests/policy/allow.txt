@@ -1,0 +1,23 @@
+# Reviewed allow-list for the clean base of tests/test_policy_check.py (tests/policy/base.secpol followed by
+# qnx/policy/trustmem.secpol): every ability, with its ranges, that a type a login reaches may hold. The login reaches
+# sshd_t, sshd_privsep_t and user_agent_t. Written for the test, like the base.
+#
+# sshd_t: the login service
+sshd_t spawn
+sshd_t fork
+sshd_t prot_exec
+sshd_t settypeid:sshd_privsep_t,user_agent_t
+sshd_t channel_connect:logger_t,pipe_t,netstack_t
+sshd_t network/privport
+# sshd_privsep_t: the service's unprivileged child, which takes the service account's uid and gid
+sshd_privsep_t setuid:15
+sshd_privsep_t setgid:15
+# user_agent_t: the agent's session; its setuid and setgid name only the agent's own uid and gid
+user_agent_t spawn
+user_agent_t fork
+user_agent_t prot_exec
+user_agent_t setuid:1008
+user_agent_t setgid:1008
+user_agent_t channel_connect:logger_t,pipe_t
+# trustmem's fragment: the agent's session may connect to the store daemon's channel, to run the MCP relay
+user_agent_t channel_connect:trustmem_t

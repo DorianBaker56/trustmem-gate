@@ -1,0 +1,26 @@
+trustmem: a source patch for QNX's port of ONNX Runtime 1.23.2 (MLAS, platform.cpp).
+
+Upstream: https://github.com/qnx-ports/onnxruntime, branch qnx-v1.23.2,
+commit 1fd5b38211fc88d07fff8dbd0fe183aaa312469e.
+Apply it at the root of that checkout, before building it with QNX's recipe
+in https://github.com/qnx-ports/build-files:
+
+    git apply onnxruntime-mlas-platform.patch
+
+The lines around the change are ONNX Runtime's own code
+(Copyright (c) Microsoft Corporation, MIT License).
+
+--- a/onnxruntime/core/mlas/lib/platform.cpp
++++ b/onnxruntime/core/mlas/lib/platform.cpp
+@@ -330,9 +330,10 @@
+ 
+     //
+     // Check if the processor supports the AVX and OSXSAVE features.
++    // trustmem: not compiled for QNX.
+     //
+ 
+-#ifndef FORCE_GENERIC_ALGORITHMS
++#if !defined(FORCE_GENERIC_ALGORITHMS) && !defined(__QNX__)
+     if ((Cpuid1[2] & 0x18000000) == 0x18000000) {
+ #else  // FORCE_GENERIC_ALGORITHMS
+     if (false) {

@@ -1,0 +1,3 @@
+# The build folder and the downloaded model (README: "Build for Linux", "The embedding model").
+build/
+models/

@@ -1,0 +1,28 @@
+# trustmem, QNX phase 2 (docs/QNX-PHASE2-PLAN.md, 2.4): a policy of mount_point rules only, for the core suites'
+# image, which has no enforced policy. qnx/make-image.sh compiles it into the image with mkqnximage --policy and
+# leaves --secpol at its default, no, so it is never pushed. secpol_resmgr_attach() reads the rule for its path and
+# sets the node's owner, group and mode from it; with no rule the daemon's own mode, 0600, stands.
+#
+# In S1 the daemon runs as root on this image (no policy: only root may attach a path), so the nodes are root's.
+# /dev/trustmem is the daemon's default path; /dev/trustmem-t0 to -t15 are the test harness's, one per daemon it
+# starts (tests/harness.py). Each is listed: whether a rule may name a pattern is not known.
+mount_point 0:0 rw-rw-rw- /dev/trustmem;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t0;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t1;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t2;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t3;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t4;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t5;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t6;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t7;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t8;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t9;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t10;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t11;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t12;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t13;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t14;
+mount_point 0:0 rw-rw-rw- /dev/trustmem-t15;
+# A control: a mode neither 0666 nor the code's 0600, so a test can see the rule set it. /dev/trustmem-norule has no
+# rule and must keep 0600.
+mount_point 0:0 rw-r----- /dev/trustmem-r640;

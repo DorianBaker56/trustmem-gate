@@ -1,0 +1,56 @@
+# trustmem's own security policy fragment for QNX OS 8.0 (docs/QNX-PHASE2-PLAN.md, 2.5).
+#
+# Written for this project from QNX's security policy documentation ("Security policy language", "Abilities"
+# and the library reference), not adapted from QNX's example policies. It covers only trustmem's own types, its node
+# and its custom ability. An image needs the rest of its policy too: the rules its own services need, which an
+# integrator learns with secpolgenerate on that image and reviews. Append this fragment to that policy, compile it with
+# secpolcompile, and check the result with the static check before the image ships.
+#
+# The design in one line: only processes of type trustmem_owner_t hold trustmem/owner_add, and the store daemon,
+# trustmem_t, accepts an owner's add or retire only from a process that holds it (iofunc_client_info_able(), asked of
+# the sender of each request).
+
+# trustmem_t: the store daemon, `trustmem stored`, the only process that opens the store. It runs as its own non-root
+# user and is started with this type by the image's startup script.
+type trustmem_t;
+
+# trustmem_owner_t: the owner's console shell and the `trustmem add`, `retire` and `verify` it runs. The startup
+# script gives this type to the console's shell; nothing else may give it (no PAM map names it, and no type may switch
+# to it).
+type trustmem_owner_t;
+
+# The custom ability the daemon checks. A custom ability must be declared in the policy ("Custom abilities").
+# "allow { }" states that it has no default holders: neither root nor non-root processes hold it unless a rule below
+# grants it.
+ability trustmem/owner_add allow { };
+
+# The daemon. nonroot: grant these to a non-root process too (by default an allow rule applies only to root).
+#   able_create     procmgr_ability_create() needs it to create trustmem/owner_add at start.
+#   public_channel  dispatch_create() creates the public channel the resource manager receives on.
+#   pathspace       attaching a path in the path name space (secpol_resmgr_attach(), which calls resmgr_attach()).
+allow trustmem_t self:ability {
+    nonroot
+    able_create
+    public_channel
+    pathspace
+};
+
+# The daemon may attach exactly one path, its node.
+allow_attach trustmem_t /dev/trustmem;
+
+# The node's owner and mode, set when the daemon attaches it with secpol_resmgr_attach(). 1010 is the daemon's user in
+# trustmem's demo image. Everyone may open the node; which types may connect to its channel is limited by the channel
+# rules below, and only the owner's type holds the ability the daemon checks for an add or a retire. The daemon's own
+# code asks for 0600, so a test can tell this rule (and secpol_resmgr_attach()) from a plain resmgr_attach().
+mount_point 1010:1010 rw-rw-rw- /dev/trustmem;
+
+# The owner's console: it holds the ability, and may connect to the daemon.
+allow trustmem_owner_t self:ability {
+    nonroot
+    trustmem/owner_add
+};
+allow trustmem_owner_t trustmem_t:channel connect;
+
+# The agent's ssh login may connect to the daemon, to run the MCP relay (`trustmem serve --via /dev/trustmem`). Its
+# type is the one the image's pam_secpol map gives the agent's user; mkqnximage names a user's type user_<name>_t.
+allow user_agent_t trustmem_t:channel connect;

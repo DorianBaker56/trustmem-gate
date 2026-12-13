@@ -1,0 +1,90 @@
+# Test fixture for tests/test_policy_check.py: the rest of an image's security policy, written for the test.
+# It is not the policy of any real image: the types are placeholders with the shape the static check must judge (a
+# login service, its privilege-separation child, the agent's login, root's login type, a terminal driver and a few
+# services). A real image's own rules are learned on that image with secpolgenerate and reviewed. The test appends
+# qnx/policy/trustmem.secpol, trustmem's own fragment, to this file; the two together are the clean base, which must
+# pass with tests/policy/allow.txt.
+
+# No default abilities, and type 0 declared so that a rule naming it is read as the default type.
+type default_rules;
+allow default_rules self:ability {};
+type default;
+
+# The login service (the start type) and its privilege-separation child, which takes the service account's uid.
+type sshd_t;
+type sshd_privsep_t;
+# The agent's login session: the type a PAM map gives the agent's user.
+type user_agent_t;
+# Root's login type. Declared, but no login reaches it: the login service may not switch to it.
+type user_root_t;
+# The terminal driver. The owner's console shell runs on its terminal, so no login may connect to its channel.
+type term_driver_t;
+# Services: a log service, pipes, a disk driver and a network stack. No login reaches the last two's types.
+type logger_t;
+type pipe_t;
+type disk_t;
+type netstack_t;
+
+allow sshd_t self:ability {
+    spawn
+    fork
+    prot_exec
+    settypeid:sshd_privsep_t,user_agent_t
+    channel_connect:logger_t,pipe_t,netstack_t
+    network/privport
+};
+
+allow sshd_privsep_t self:ability {
+    nonroot
+    setuid:15
+    setgid:15
+};
+
+allow user_agent_t self:ability {
+    nonroot
+    spawn
+    fork
+    prot_exec
+    setuid:1008
+    setgid:1008
+    channel_connect:logger_t,pipe_t
+};
+
+allow user_root_t self:ability {
+    spawn
+    fork
+    setuid:0
+    setgid:0
+};
+
+allow term_driver_t self:ability {
+    public_channel
+    pathspace
+};
+allow_attach term_driver_t /dev/ser1;
+
+allow logger_t self:ability {
+    public_channel
+    pathspace
+};
+allow_attach logger_t /dev/slog;
+
+allow pipe_t self:ability {
+    public_channel
+    pathspace
+};
+allow_attach pipe_t /dev/pipe;
+
+allow disk_t self:ability {
+    public_channel
+    pathspace
+    mem_phys
+};
+allow_attach disk_t /dev/hd0;
+
+allow netstack_t self:ability {
+    nonroot
+    public_channel
+    pathspace
+};
+allow_attach netstack_t /dev/socket;
