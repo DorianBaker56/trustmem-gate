@@ -1,4 +1,40 @@
-# trustmem
+# TrustMem Gate for QNX 8.0
+
+**Who gets to change the instructions an AI coding assistant carries into the next shift?**
+
+At an automotive instrument-cluster bench, the Linux build workstation changes hands. The QNX target keeps
+the instructions. The assistant remembers an old destination, the owner withdraws a rule, and the next
+client must decide whether it has enough information to prepare a report.
+
+A different workstation can read the same bench rules without inheriting the owner's login.
+The QNX resource manager checks who may change those rules. The Linux client holds the draft when a
+current approval is missing. In an [earlier Linux experiment](evidence/stage-4d-FULL.md), a model used
+an unverified detail in 26 of 60 missing-information trials. The test instructions permitted use with
+disclosure. That motivated this stricter client check. The model experiment has not been repeated on QNX or with the new client.
+
+| See it for yourself | What to check |
+|---|---|
+| [Connect a Linux client to QNX](PROOF.md#automotive-shift-change-on-qnx) | The client checks current owner notes on the target. Use `--summary` for the verdict, reason, versions and recall digest, or `--diagnostics` for JSON with version details. |
+| [QNX 8.0 in QEMU](#the-demo-image) | The console adds a trusted rule. A client that claims to be the owner still saves an unverified note. A separate test image shows a refused write. |
+| [Follow the QNX code](#evidence-of-qnx-use) | The resource manager checks the sender’s ability on each owner request. The policy grants that ability to the console type. |
+| [Try a shift change on Linux](PROOF.md#linux-only-exercise) | The client drafts for Instrument Cluster Validation. When that approval ends, it holds the draft until the owner approves Release Quality Assurance. No report leaves the machine. |
+| [Review an existing draft](PROOF.md#review-an-existing-draft) | The optional host command explains missing, conflicting or incomplete instructions for a build report or a simulated sensor purchase. Only the owner can resolve the gap with a new rule. |
+
+On x86-64 Linux with [these prerequisites](PROOF.md#one-command-on-x86-64-linux), run
+`bash scripts/judge.sh ../bench-run` from the project root. It compares four build inputs against the QNX
+recipe, runs a disposable example, and saves the labeled notes and seven receipts in `../bench-run/bench.json`.
+
+The original secured-image footage was recorded on December 12, 2026, before the
+[first public release](https://github.com/DorianBaker56/trustmem-gate/tree/32992c51de6d7ac11f6cc09dfe13a2afc87a2a03).
+The Linux walkthrough and retrieval changes in this checkout came later. The automotive demonstration
+uses the current Linux client and a fresh **plain QNX test guest**. Root plays the owner there. The
+agent relay runs as an ordinary user. The example never connects to a vehicle or sends a report.
+Pair the demo client and server from the same checkout. This version checks `stats.trusted_active`
+to catch incomplete recalls. For the original demonstration, use the
+[32992c5 client](https://github.com/DorianBaker56/trustmem-gate/blob/32992c51de6d7ac11f6cc09dfe13a2afc87a2a03/qnx/demo_client.py)
+with the original server, which predates that field.
+
+## How it works
 
 trustmem is a small local memory server for AI agents, written in C++20, that speaks the Model Context Protocol (MCP)
 over stdio. It keeps two kinds of note apart:
@@ -20,6 +56,9 @@ security policy grants that ability only to the owner's console type, `trustmem_
 
 MCP tools for the model: `remember`, `recall`, `supersede`, `forget` and `stats` (`src/trustmem.cpp`). `supersede` and
 `forget` work on unverified notes only; no memory tool can add, change or retire a trusted note.
+
+The `stats` result counts every owner note ever stored in `trusted`. Use `trusted_active` for current owner notes
+and `trusted_retired` for those withdrawn. These counts cover the whole store. A single recall may show fewer.
 
 Commands for the owner, run in a terminal:
 
@@ -129,7 +168,7 @@ library and the SQLite source against pinned digests before building, and takes 
 `scripts/pins.env`, so the QNX binary refuses any other model too. The ONNX Runtime digest
 (`PIN_ORT_QNX_LIB_SHA`) is that of the library we built, so the script refuses any other build of it, a build of
 your own from the same commit included, unless the two libraries are identical byte for byte. To build with your own
-library, put its SHA-256 in `PIN_ORT_QNX_LIB_SHA` in `qnx/build-trustmem.sh`. The demo image shown in the video was
+library, put its SHA-256 in `PIN_ORT_QNX_LIB_SHA` in `qnx/build-trustmem.sh`. The plain QNX guest used for the automotive film ran a binary
 built with the pinned library.
 
 ### The images
@@ -163,8 +202,8 @@ variant of a checked policy) are for testing.
 This repository builds the QNX binaries and holds the image tooling, the policy fragment and its static check, but it
 does not rebuild the demo image itself. The demo image's full policy also has a part learned from the image's own
 boot, which is not published, and its build takes a configuration, a PAM map and an allow-list that are not published
-either. The working demo is shown in the video. The daemon, the owner's console and the relay also run on the
-plain test image, as "Run trustmem on the test image" below shows.
+either. The automotive film uses the plain test image below. Follow the [shift walkthrough](PROOF.md#automotive-shift-change-on-qnx)
+to run the Linux client against that guest with the supplied operator launcher.
 
 ### The demo image
 
@@ -200,7 +239,9 @@ On the demo image, the policy gives the ability to the owner's console type inst
 
 Build the plain test image as above. Then, in the shell where you ran `qnx/build-trustmem.sh`, with `OUT` and
 `ORT_ROOT` set to the folders you gave it and `MODEL` to the model folder, start the image and copy trustmem, ONNX
-Runtime's shared libraries and the model into it. `< /dev/null` keeps ssh from reading the rest of a pasted block.
+Runtime's shared libraries and the model into it. The copy can inherit a private build's mode of 0700.
+Give ordinary users permission to execute the guest copy so the daemon can check their requests.
+`< /dev/null` keeps ssh from reading the rest of a pasted block.
 
 ```bash
 bash qnx/make-image.sh start
@@ -208,6 +249,7 @@ base="${TRUSTMEM_QNX_BASE:-$HOME/trustmem-qnx-build}"
 guest() { ssh -i "$base/ssh/guest_ed25519" -o UserKnownHostsFile="$base/ssh/known_hosts" -p 2222 root@127.0.0.1 "$@"; }
 guest 'mkdir -p /data/tm/bin /data/tm/lib /data/tm/model' < /dev/null
 tar -C "$OUT" -cf - trustmem | guest 'cd /data/tm/bin && tar -xf -'
+guest 'chmod 755 /data/tm/bin/trustmem' < /dev/null
 (cd "$ORT_ROOT/x86_64/usr/local/lib" && tar -cf - ./*.so*) | guest 'cd /data/tm/lib && tar -xf -'
 tar -C "$MODEL" -cf - model.onnx tokenizer.json | guest 'cd /data/tm/model && tar -xf -'
 ```

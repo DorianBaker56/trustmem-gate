@@ -24,3 +24,4 @@ policy_check
 shipped_binary_check_qnx
 make_image_variant
 harden_anchors
+bench_handoff

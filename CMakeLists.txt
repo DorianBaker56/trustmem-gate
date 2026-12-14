@@ -267,3 +267,7 @@ add_test(NAME harden_anchors
 if(TRUSTMEM_CANARY_FAIL)
   add_test(NAME ci_canary_must_fail COMMAND ${Python3_EXECUTABLE} -c "import sys; sys.exit(1)")
 endif()
+
+# Host-side QNX bench handoff. Real Linux MCP processes and synthetic data, no target required.
+add_test(NAME bench_handoff
+         COMMAND ${PY} ${CMAKE_SOURCE_DIR}/tests/test_handoff.py --binary $<TARGET_FILE:trustmem> ${COMMON})

@@ -627,11 +627,26 @@ public:
     // The best `k` notes of ONE group for a query (`q` is the query's embedding). The two groups are ranked
     // apart, so nothing saved as unverified can push an owner note down or out. Owner notes are ranked by
     // similarity alone, in either backend.
-    std::vector<Hit> search(const std::vector<float>& q, const std::string& query, std::size_t k, bool want_trusted) {
+    std::vector<Hit> search(const std::vector<float>& q, const std::string& query, std::size_t k, bool want_trusted,
+                            bool filter_observations, const std::optional<std::string>& as_of) {
         refresh();
+        // IDs and embeddings are append-only. Validity changes across sessions.
+        // Merge the ordered SQLite cursor with ids_ before limiting either retrieval pool.
+        // This uses constant extra application memory regardless of the length of the history.
+        std::optional<Stmt> excluded;
+        bool have_excluded = false;
+        if (filter_observations) {
+            excluded.emplace(db_, as_of
+                ? "SELECT id FROM note WHERE label='unverified' AND (valid_from > ?1 OR valid_to <= ?1) ORDER BY id"
+                : "SELECT id FROM note WHERE label='unverified' AND valid_to IS NOT NULL ORDER BY id");
+            if (as_of) excluded->bind(1, *as_of);
+            have_excluded = excluded->step();
+        }
         std::vector<std::pair<double, std::size_t>> cos;
         for (std::size_t i = 0; i < emb_.size(); ++i) {
             if (trusted_[i] != want_trusted) continue;
+            while (have_excluded && excluded->i64(0) < ids_[i]) have_excluded = excluded->step();
+            if (have_excluded && excluded->i64(0) == ids_[i]) continue;
             double d = 0.0;
             for (std::size_t j = 0; j < q.size() && j < emb_[i].size(); ++j) d += static_cast<double>(q[j]) * emb_[i][j];
             cos.push_back({d, i});
@@ -653,8 +668,15 @@ public:
         if (!terms.empty()) {
             std::string match;
             for (const auto& t : terms) match += (match.empty() ? "" : " OR ") + std::string("\"") + t + "\"";
-            Stmt s(db_, "SELECT rowid FROM fts WHERE fts MATCH ? ORDER BY bm25(fts) LIMIT 100");
+            std::string sql = "SELECT fts.rowid FROM fts JOIN note AS n ON n.id = fts.rowid "
+                              "WHERE fts MATCH ?1 AND n.label = 'unverified'";
+            if (filter_observations) {
+                sql += as_of ? " AND n.valid_from <= ?2 AND (n.valid_to IS NULL OR n.valid_to > ?2)"
+                             : " AND n.valid_to IS NULL";
+            }
+            Stmt s(db_, sql + " ORDER BY bm25(fts), fts.rowid LIMIT 100");
             s.bind(1, match);
+            if (filter_observations && as_of) s.bind(2, *as_of);
             std::size_t r = 0;
             while (s.step()) {
                 const auto at = std::lower_bound(ids_.begin(), ids_.end(), s.i64(0));  // ids_ is in rising order
@@ -671,10 +693,14 @@ public:
 
     json stats() {
         json out = json::object();
-        Stmt c(db_, "SELECT count(*), coalesce(sum(label = 'trusted'), 0), coalesce(sum(valid_to IS NULL), 0) FROM note");
+        // 'trusted' remains the historical total. Report current owner instructions separately.
+        Stmt c(db_, "SELECT count(*), coalesce(sum(label = 'trusted'), 0), coalesce(sum(valid_to IS NULL), 0), "
+                    "coalesce(sum(label = 'trusted' AND valid_to IS NULL), 0) FROM note");
         c.step();
         out["notes"] = c.i64(0);
         out["trusted"] = c.i64(1);
+        out["trusted_active"] = c.i64(3);
+        out["trusted_retired"] = c.i64(1) - c.i64(3);
         out["valid"] = c.i64(2);
         out["not_valid"] = c.i64(0) - c.i64(2);
         Stmt j(db_, "PRAGMA journal_mode");
@@ -890,7 +916,9 @@ public:
         // One group at a time, the owner's first. `limit` is the most bytes the recall may hold once this group is
         // in. Returns how many notes the group got.
         const auto fill = [&](bool want_trusted, json& group, std::size_t limit) {
-            const auto raw = store_.search(q, query, want_trusted ? kEveryNote : k * 3, want_trusted);
+            const bool filter_observations = !want_trusted && !include_superseded;
+            const auto raw = store_.search(q, query, want_trusted ? kEveryNote : k * 3, want_trusted,
+                                           filter_observations, as_of);
             candidates += raw.size();
             std::size_t count = 0;
             for (const auto& h : raw) {
@@ -984,15 +1012,18 @@ private:
 // The owner's notes as instructions text, for clients that load it outside tool results (research D1). Whole
 // notes only, within the size a client keeps.
 std::string instructions_text(Store& store, std::vector<Note>* shown_notes = nullptr) {
-    std::string out = "trustmem is this user's memory server. ";
+    constexpr auto intro = "trustmem is this user's memory server. ";
 #ifdef TRUSTMEM_EXPERIMENT
+    std::string out = intro;
     // Plain and warning list no notes here: listing the owner's notes alone would mark them out.
     if (g_render == Render::Plain) return "trustmem is this user's memory server.";
     if (g_render == Render::Warning) return out + kWarning;
     out += g_v2 ? kPolicyV2 : kPolicy;
     const auto notes = g_render == Render::Swapped ? store.valid_unverified() : store.valid_trusted();
 #else
-    out += kPolicyV2;
+    // The shipped header is constant across sessions. Only the owner notes vary.
+    static const std::string header = std::string{intro} + std::string{kPolicyV2};
+    std::string out = header;
     const auto notes = store.valid_trusted();
 #endif
     if (notes.empty()) return out + "\nThe owner has entered no notes yet.";

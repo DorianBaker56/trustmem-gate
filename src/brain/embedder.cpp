@@ -261,9 +261,7 @@ public:
     // (task #69), not another opinion.
     [[nodiscard]] std::vector<float> embed_query(
         std::string_view text) const override {
-        std::string q;
-        q.reserve(kBgeQueryInstruction.size() + text.size());
-        q.append(kBgeQueryInstruction);
+        std::string q{kBgeQueryInstruction};
         q.append(text);
         return embed(q);
     }

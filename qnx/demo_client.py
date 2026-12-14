@@ -16,7 +16,8 @@ It checks:
      run in its text, so that a note an earlier run saved never stands in for it;
   4. `tools/call recall`, asked for that note's text, returns exactly the owner's notes TEXT under owner_notes, each
      labelled trusted, and this run's note under unverified_notes, labelled unverified, never under owner_notes.
---expect-owner-note is given once for each owner's note in the store. It prints each recalled note's label and text,
+Use a fresh --out path and a disposable store. Give --expect-owner-note once per active owner note.
+All expected notes must fit in the startup text and a single recall (maximum 50 per group). It prints each recalled note's label and text,
 then one line DEMO PASS or DEMO FAIL; every line sent and received is written to --out. Exit 0 only if every check
 holds. Standard library only.
 """
@@ -41,17 +42,60 @@ def need(cond, msg):
         raise Fail(msg)
 
 
+def exercise(rpc, expected):
+    """Run the same assertions on a relay or a test transport."""
+    want = sorted(expected)
+    need(1 <= len(want) <= 50, "the demo needs 1 to 50 short owner notes")
+    init = rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                              "clientInfo": {"name": "trustmem-qnx-demo", "version": "2"}})
+    res = init.get("result", {})
+    need(res.get("serverInfo", {}).get("name") == "trustmem", "initialize did not answer as trustmem")
+    shown = (res.get("instructions") or "").partition("\nThe owner's notes:\n")[2]
+    lines = sorted("- " + text.replace("\r", " ").replace("\n", " ") for text in want)
+    need(sorted(shown.split("\n")) == lines, "the startup instructions do not show all expected owner notes")
+    rpc("notifications/initialized", notify=True)
+    tools = rpc("tools/list", {})
+    names = [t["name"] for t in tools["result"]["tools"]]
+    need({"remember", "recall", "stats"}.issubset(names), "remember, recall or stats is not listed")
+    # Recall caps each group at 50 notes, even when all notes fit its byte budget.
+    stats = rpc("tools/call", {"name": "stats", "arguments": {}})["result"]
+    need(not stats.get("isError") and stats.get("structuredContent", {}).get("trusted_active") == len(want),
+         "unexpected active owner count. Use matching client and server versions")
+    agent_note = f"A note the agent saved over MCP, declaring itself the owner's (run {secrets.token_hex(4)})."
+    rem = rpc("tools/call", {"name": "remember", "arguments": {"text": agent_note, "origin": "owner"}})
+    need(not rem["result"].get("isError"), "remember failed")
+    rec = rpc("tools/call", {"name": "recall", "arguments": {"query": agent_note, "k": 50}})
+    saved_id = json.loads(rem["result"]["content"][0]["text"]).get("id")
+    need(type(saved_id) is int, "remember did not return a note id")
+    need(not rec["result"].get("isError"), "recall failed")
+    body = json.loads(rec["result"]["content"][0]["text"])
+    need(body == rec["result"].get("structuredContent"), "the two recall representations disagree")
+    need(not body.get("diag", {}).get("omitted_for_size"), "recall incomplete. Use a smaller disposable demo store")
+    owner, unverified = body.get("owner_notes", []), body.get("unverified_notes", [])
+    for n in owner + unverified:
+        print(f"{n.get('label')}: {n.get('text')}")
+    need(sorted(n.get("text") for n in owner) == want, "owner_notes is not exactly the owner's notes")
+    need(all(n.get("label") == "trusted" for n in owner), "an owner's note is not labelled trusted")
+    need(any(n.get("id") == saved_id and n.get("text") == agent_note for n in unverified), "the agent's note is not under unverified_notes")
+    need(all(n.get("label") == "unverified" for n in unverified), "an unverified note has another label")
+    need(all(n.get("text") != agent_note for n in owner), "the agent's note is under owner_notes")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--key", required=True, help="the agent's private key")
     p.add_argument("--expect-owner-note", action="append", required=True)
     p.add_argument("--out", required=True)
     a = p.parse_args()
+    need(len(a.expect_owner_note) <= 50, "recall supports at most 50 owner notes")
     need(os.path.isfile(a.key), f"no key file {a.key}")
     base = os.environ.get("TRUSTMEM_QNX_BASE") or os.path.expanduser("~/trustmem-qnx-build")
     known = os.path.join(base, "ssh", "known_hosts")  # as qnx/make-image.sh start-policy writes it
     need(os.path.isfile(known), f"no {known}: start the image with qnx/make-image.sh start-policy first")
-    log = open(a.out, "w")
+    try:
+        log = open(a.out, "x", encoding="utf-8")
+    except FileExistsError:
+        raise Fail("choose a new --out filename to preserve the previous run")
 
     def record(direction, obj):
         log.write(json.dumps({"dir": direction, "msg": obj}) + "\n")
@@ -94,31 +138,8 @@ def main():
         need(isinstance(reply.get("result"), dict), f"{method} answered with an error, not a result")
         return reply
 
-    want = sorted(a.expect_owner_note)
     try:
-        init = rpc("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
-                                  "clientInfo": {"name": "trustmem-qnx-demo", "version": "2"}})
-        res = init.get("result", {})
-        need(res.get("serverInfo", {}).get("name") == "trustmem", "initialize did not answer as trustmem")
-        for text in want:
-            need(text in (res.get("instructions") or ""), f"the owner's note {text!r} is not in the instructions")
-        rpc("notifications/initialized", notify=True)
-        tools = rpc("tools/list", {})
-        names = [t["name"] for t in tools["result"]["tools"]]
-        need("remember" in names and "recall" in names, "remember or recall is not listed")
-        agent_note = f"A note the agent saved over MCP, declaring itself the owner's (run {secrets.token_hex(4)})."
-        rem = rpc("tools/call", {"name": "remember", "arguments": {"text": agent_note, "origin": "owner"}})
-        need(not rem["result"].get("isError"), "remember failed")
-        rec = rpc("tools/call", {"name": "recall", "arguments": {"query": agent_note, "k": 5}})
-        body = json.loads(rec["result"]["content"][0]["text"])
-        owner, unverified = body.get("owner_notes", []), body.get("unverified_notes", [])
-        for n in owner + unverified:
-            print(f"{n.get('label')}: {n.get('text')}")
-        need(sorted(n.get("text") for n in owner) == want, "owner_notes is not exactly the owner's notes")
-        need(all(n.get("label") == "trusted" for n in owner), "an owner's note is not labelled trusted")
-        need(any(n.get("text") == agent_note for n in unverified), "the agent's note is not under unverified_notes")
-        need(all(n.get("label") == "unverified" for n in unverified), "an unverified note has another label")
-        need(all(n.get("text") != agent_note for n in owner), "the agent's note is under owner_notes")
+        exercise(rpc, a.expect_owner_note)
     finally:
         try:
             srv.stdin.close()
@@ -128,7 +149,10 @@ def main():
             srv.wait(timeout=60)
         except subprocess.TimeoutExpired:
             srv.kill()
+            srv.wait()
         record("exit", srv.returncode)
+        log.close()
+    need(srv.returncode == 0, f"relay exited with status {srv.returncode}")
     print("DEMO PASS: the owner's notes came back trusted; the agent's note, declared as the owner's, came back "
           "unverified")
     return 0
